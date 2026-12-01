@@ -1,0 +1,8 @@
+build/
+vcpkg_installed/
+*.pch
+*.lib
+*.exp
+*.ilk
+*.pdb
+out/
