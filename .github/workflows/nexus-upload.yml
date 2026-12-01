@@ -1,0 +1,93 @@
+name: Upload to Nexus Mods
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version shown on Nexus (e.g. 3.2)"
+        required: true
+      zip:
+        description: "Path of the zip in this repository"
+        required: false
+        default: "release/PrecisionAnimalExcluder.zip"
+      changelog:
+        description: "Changelog text (use ' | ' to separate lines)"
+        required: false
+        default: ""
+      description:
+        description: "File description on the Files tab (optional)"
+        required: false
+        default: ""
+      file_id:
+        description: "Nexus File ID"
+        required: false
+        default: "7853760"
+      mod_id:
+        description: "Nexus Unique Mod ID"
+        required: false
+        default: "7318624454540"
+      display_name:
+        description: "File name shown on Nexus"
+        required: false
+        default: "Precision Animal Excluder"
+      mod_manager:
+        description: "Allow mod manager downloads"
+        required: false
+        default: "true"
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    environment: nexus
+    steps:
+      - name: Check settings
+        env:
+          HAS_KEY: ${{ secrets.NEXUSMODS_API_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then echo "::error::Secret NEXUSMODS_API_KEY missing in nexus environment"; exit 1; fi
+
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Verify zip
+        env:
+          ZIP: ${{ inputs.zip }}
+        run: |
+          if [ ! -f "$ZIP" ]; then echo "::error::$ZIP not found"; exit 1; fi
+          unzip -l "$ZIP"
+          unzip -l "$ZIP" | grep -q "00_PrecisionAnimalExcluder.dll" || { echo "::error::00_PrecisionAnimalExcluder.dll missing from zip"; exit 1; }
+          cp "$ZIP" upload.zip
+
+      - name: Post changelog
+        if: ${{ inputs.changelog != '' }}
+        env:
+          KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          MOD_ID: ${{ inputs.mod_id }}
+          VERSION: ${{ inputs.version }}
+          TEXT: ${{ inputs.changelog }}
+        run: |
+          body=$(jq -n --arg v "$VERSION" --arg c "$(printf '%s' "$TEXT" | sed 's/ | /\n/g')" '{version: $v, changelog: $c}')
+          code=$(curl -sS -o resp.json -w '%{http_code}' -X POST \
+            -H "apikey: $KEY" -H "Content-Type: application/json" -H "User-Agent: PrecisionAnimalExcluder-release" \
+            --data "$body" "https://api.nexusmods.com/v3/mods/$MOD_ID/changelogs")
+          echo "HTTP $code"; cat resp.json; echo
+          if [ "$code" != "201" ]; then echo "::error::Nexus changelog failed (HTTP $code)"; exit 1; fi
+
+      - name: Upload to Nexus Mods
+        uses: Nexus-Mods/upload-action@main
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: ${{ inputs.file_id }}
+          filename: upload.zip
+          display_name: ${{ inputs.display_name }}
+          version: ${{ inputs.version }}
+          mod_id: ${{ inputs.mod_id }}
+          category: main
+          allow_mod_manager_download: ${{ inputs.mod_manager }}
+          primary_mod_manager_download: false
+          update_mod_version: true
