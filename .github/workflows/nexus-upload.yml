@@ -1,21 +1,18 @@
 name: Upload to Nexus Mods
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "release/PrecisionAnimalExcluder.zip"
   workflow_dispatch:
     inputs:
       version:
         description: "Version shown on Nexus (e.g. 3.2)"
-        required: true
-      zip:
-        description: "Path of the zip in this repository"
-        required: false
-        default: "release/PrecisionAnimalExcluder.zip"
-      changelog:
-        description: "Changelog text (use ' | ' to separate lines)"
         required: false
         default: ""
-      description:
-        description: "File description on the Files tab (optional)"
+      changelog:
+        description: "Changelog text (use ' | ' to separate lines)"
         required: false
         default: ""
       file_id:
@@ -30,10 +27,6 @@ on:
         description: "File name shown on Nexus"
         required: false
         default: "Precision Animal Excluder"
-      mod_manager:
-        description: "Allow mod manager downloads"
-        required: false
-        default: "true"
 
 permissions:
   contents: read
@@ -43,32 +36,35 @@ jobs:
     runs-on: ubuntu-24.04
     environment: nexus
     steps:
-      - name: Check settings
-        env:
-          HAS_KEY: ${{ secrets.NEXUSMODS_API_KEY != '' }}
-        run: |
-          if [ "$HAS_KEY" != "true" ]; then echo "::error::Secret NEXUSMODS_API_KEY missing in nexus environment"; exit 1; fi
-
       - name: Check out main
         uses: actions/checkout@v4
         with:
           ref: main
 
-      - name: Verify zip
+      - name: Resolve version
+        id: ver
         env:
-          ZIP: ${{ inputs.zip }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
+          v="$INPUT_VERSION"
+          if [ -z "$v" ] && [ -f VERSION ]; then v=$(cat VERSION | tr -d '[:space:]'); fi
+          if [ -z "$v" ]; then echo "::error::No version: set inputs.version or add a VERSION file"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Verify zip
+        run: |
+          ZIP="release/PrecisionAnimalExcluder.zip"
           if [ ! -f "$ZIP" ]; then echo "::error::$ZIP not found"; exit 1; fi
           unzip -l "$ZIP"
-          unzip -l "$ZIP" | grep -q "00_PrecisionAnimalExcluder.dll" || { echo "::error::00_PrecisionAnimalExcluder.dll missing from zip"; exit 1; }
+          unzip -l "$ZIP" | grep -q "00_PrecisionAnimalExcluder.dll" || { echo "::error::00_PrecisionAnimalExcluder.dll missing"; exit 1; }
           cp "$ZIP" upload.zip
 
       - name: Post changelog
         if: ${{ inputs.changelog != '' }}
         env:
           KEY: ${{ secrets.NEXUSMODS_API_KEY }}
-          MOD_ID: ${{ inputs.mod_id }}
-          VERSION: ${{ inputs.version }}
+          MOD_ID: ${{ inputs.mod_id || '7318624454540' }}
+          VERSION: ${{ steps.ver.outputs.version }}
           TEXT: ${{ inputs.changelog }}
         run: |
           body=$(jq -n --arg v "$VERSION" --arg c "$(printf '%s' "$TEXT" | sed 's/ | /\n/g')" '{version: $v, changelog: $c}')
@@ -82,12 +78,12 @@ jobs:
         uses: Nexus-Mods/upload-action@main
         with:
           api_key: ${{ secrets.NEXUSMODS_API_KEY }}
-          file_id: ${{ inputs.file_id }}
+          file_id: ${{ inputs.file_id || '7853760' }}
           filename: upload.zip
-          display_name: ${{ inputs.display_name }}
-          version: ${{ inputs.version }}
-          mod_id: ${{ inputs.mod_id }}
+          display_name: ${{ inputs.display_name || 'Precision Animal Excluder' }}
+          version: ${{ steps.ver.outputs.version }}
+          mod_id: ${{ inputs.mod_id || '7318624454540' }}
           category: main
-          allow_mod_manager_download: ${{ inputs.mod_manager }}
+          allow_mod_manager_download: "true"
           primary_mod_manager_download: false
           update_mod_version: true
